@@ -1,0 +1,18 @@
+# Terraform local working directories and provider binaries
+.terraform/
+
+# Binary plans can contain sensitive values; attest their digests instead
+tfplan
+*.tfplan
+
+# State files and backups can contain sensitive values
+*.tfstate
+*.tfstate.*
+
+# Local environment files
+.env
+.env.*
+
+# Terraform crash logs
+crash.log
+crash.*.log
