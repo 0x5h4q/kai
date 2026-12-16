@@ -75,8 +75,6 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 - [ ] P4: IAM privilege escalation grants
 - [ ] Terraform and OpenTofu parity
 
-Full roadmap: [docs/kai-build-plan.md](docs/kai-build-plan.md)
-
 ---
 
 ## Try it
