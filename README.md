@@ -1,5 +1,10 @@
 # Kai
 
+![Status: Phase 0 complete](https://img.shields.io/badge/status-phase%200%20complete-brightgreen)
+![Policies: 1 of 5](https://img.shields.io/badge/policies-1%20of%205-orange)
+![Terraform: plan only](https://img.shields.io/badge/terraform-plan%20only-7B42BC?logo=terraform)
+![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
+
 **A policy gate for Terraform and OpenTofu that gives you proof, not just a pass or fail.**
 
 Kai checks what an infrastructure change will actually do *before* it is deployed, blocks the risky ones, and (soon) signs the verdict so anyone can verify later that what got deployed is exactly what passed.
