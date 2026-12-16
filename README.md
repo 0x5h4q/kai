@@ -45,6 +45,23 @@ A normal scanner is an inspector who says "looks fine!" and walks off. Kai is an
 
 ![Kai architecture: plan-time policy gate with verifiable verdicts](docs/kai-architecture.png)
 
+The diagram follows one change from pull request to apply. The main idea is simple: do not trust a file just because another CI job produced it. Check it again before using it.
+
+1. **Review the change.** A pull request can change the infrastructure, the policies, and the workflow, so none of it is trusted automatically. Reviews and code owners decide what reaches protected `main`. Only approved policies from `main` can produce an apply-eligible verdict.
+2. **Make the plan.** The plan job creates two versions of the same change: `tfplan`, the file Terraform applies, and `plan.json`, the readable copy the policies check. It records a SHA-256 hash of each one. A hash is the file's fingerprint, so any later change to the file produces a different fingerprint. The binary plan stays in restricted storage because it can contain secrets.
+3. **Check the plan.** `kai eval` recomputes the hashes and regenerates `plan.json` from `tfplan`. This stops someone pairing a dangerous binary plan with a harmless JSON copy. The approved policies then decide what passes, what fails, and what is impossible to verify.
+4. **Stamp the verdict.** `kai attest` creates a signed receipt called an attestation. It contains the plan fingerprints, the exact policy bundle used, the verdict, and what the policies checked. Sigstore proves which GitHub workflow signed it, and Rekor keeps a public record of the signing event. The receipt contains fingerprints, not the private plan itself.
+5. **Check the receipt before building.** `kai verify` checks the signature, the signing workflow, the policy bundle, the verdict, and the attestation's age. Most importantly, it hashes the local `tfplan` again and compares that fingerprint with the one in the receipt. A swapped plan or an old receipt will not match.
+6. **Apply the same plan.** Only after those checks pass does `kai apply` run Terraform on the exact `tfplan` that was just verified.
+
+The **red arrows** are trust boundaries. They show where a file or decision passes from one place to another and has to be checked again.
+
+Three jobs that are easy to mix up:
+
+- **The policy decides whether the change passes.**
+- **The hash proves the plan is still the same file.**
+- **The signature proves which CI identity approved it.**
+
 Today only the checking step exists, as Conftest plus a Rego policy. The rest is being built in order.
 
 ---
