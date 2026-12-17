@@ -1,7 +1,7 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kai-social-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/kai-social-light.png">
-  <img alt="Kai. Only apply what passed." src="docs/assets/kai-social-light.png" width="960">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kai-header-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/kai-header-light.png">
+  <img alt="Kai logo" src="docs/assets/kai-header-light.png" width="520">
 </picture>
 
 ![Status: Phase 0 complete](https://img.shields.io/badge/status-phase%200%20complete-brightgreen)
