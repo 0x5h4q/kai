@@ -1,15 +1,19 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kai-header-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/kai-header-light.png">
-  <img alt="Kai logo" src="docs/assets/kai-header-light.png" width="520">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kai-header-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/kai-header-light.png">
+    <img alt="Kai logo" src="docs/assets/kai-header-light.png" width="520">
+  </picture>
+</p>
 
-![Status: Phase 0 complete](https://img.shields.io/badge/status-phase%200%20complete-brightgreen)
-![Policies: 1 of 5](https://img.shields.io/badge/policies-1%20of%205-orange)
-![Terraform: plan only](https://img.shields.io/badge/terraform-plan%20only-7B42BC?logo=terraform)
-![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)
+<p align="center">
+  <img alt="Status: Phase 0 complete" src="https://img.shields.io/badge/status-phase%200%20complete-brightgreen">
+  <img alt="Policies: 1 of 5" src="https://img.shields.io/badge/policies-1%20of%205-orange">
+  <img alt="Terraform: plan only" src="https://img.shields.io/badge/terraform-plan%20only-7B42BC?logo=terraform">
+  <img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue">
+</p>
 
-**A policy gate for Terraform and OpenTofu that gives you proof, not just a pass or fail.**
+<h3 align="center">A policy gate for Terraform and OpenTofu that gives you proof, not just a pass or fail.</h3>
 
 Kai checks what an infrastructure change will actually do *before* it is deployed, blocks the risky ones, and (soon) signs the verdict so anyone can verify later that what got deployed is exactly what passed.
 
