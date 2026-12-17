@@ -1,4 +1,8 @@
-# Kai
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kai-social-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/kai-social-light.png">
+  <img alt="Kai. Only apply what passed." src="docs/assets/kai-social-light.png" width="960">
+</picture>
 
 ![Status: Phase 0 complete](https://img.shields.io/badge/status-phase%200%20complete-brightgreen)
 ![Policies: 1 of 5](https://img.shields.io/badge/policies-1%20of%205-orange)
