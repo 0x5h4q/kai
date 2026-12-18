@@ -90,15 +90,14 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 
 **Works today**
 - [x] Terraform plan to `plan.json`, offline with mock credentials
-- [x] First policy: S3 Block Public Access (fails when any of the 4 flags is off)
-- [x] Good and bad fixtures: bad gives 4 failures, good gives 0
+- [x] P1: effective S3 exposure across bucket policies, ACLs, ownership controls and public access blocks
+- [x] Good and bad fixtures: bad gives 6 failures, good gives 0
 - [x] Threat model: [THREAT_MODEL.md](THREAT_MODEL.md)
 
 **Next**
-- [ ] P1: effective S3 exposure across bucket policy, ACLs and Block Public Access
 - [ ] P2: fail closed on values unknown until apply
 - [ ] P5: error when a policy evaluated nothing
-- [ ] Policy tests, coverage and mutation testing
+- [ ] Coverage and mutation testing
 - [ ] `kai eval` CLI with structured output
 - [ ] Signing, `kai verify` and the apply gate in GitHub Actions
 - [ ] P3: security regressions in the plan diff
@@ -114,11 +113,11 @@ You need Terraform (or OpenTofu) and Conftest.
 Run the current policy against both fixtures:
 
 ```bash
-# should report 4 failures
-conftest test fixtures/s3_exposure/bad/plan.json -p policies
+# should report 6 failures
+conftest test --namespace kai.s3 fixtures/s3_exposure/bad/plan.json -p policies
 
 # should report 0 failures
-conftest test fixtures/s3_exposure/good/plan.json -p policies
+conftest test --namespace kai.s3 fixtures/s3_exposure/good/plan.json -p policies
 ```
 
 Regenerate a fixture plan yourself. It runs offline with mock credentials, so nothing gets created anywhere:

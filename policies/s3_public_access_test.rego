@@ -272,6 +272,25 @@ test_unknown_bucket_id_still_links_through_configuration if {
 	count(deny) == 4 with input as plan
 }
 
+test_missing_block_flag_fails_closed if {
+	plan := json.patch(good_plan, [{
+		"op": "remove",
+		"path": "/resource_changes/1/change/after/block_public_acls",
+	}])
+	count(deny) == 1 with input as plan
+	has_finding("block_public_acls") with input as plan
+}
+
+test_inline_public_acl_is_exposed if {
+	base := with_block_flags(good_plan, all_false)
+	plan := json.patch(base, [{
+		"op": "add",
+		"path": "/resource_changes/0/change/after/acl",
+		"value": "public-read",
+	}])
+	has_finding("exposed through its inline public-read ACL") with input as plan
+}
+
 test_resource_order_does_not_change_decisions if {
 	bad := with_block_flags(good_plan, all_false)
 	plan := {
