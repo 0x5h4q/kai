@@ -118,6 +118,29 @@ acls_disabled_by_ownership(bucket) if {
 	rc.change.after.rule[_].object_ownership == "BucketOwnerEnforced"
 }
 
+protection_required(bucket, _) if {
+	not acls_disabled_by_ownership(bucket)
+}
+
+protection_required(bucket, setting) if {
+	acls_disabled_by_ownership(bucket)
+	not setting in {"block_public_acls", "ignore_public_acls"}
+}
+
+new_or_updated(rc) if {
+	rc.change.actions[_] in {"create", "update"}
+}
+
+new_policy_rejected(bucket, policy) if {
+	new_or_updated(policy)
+	protection_true(bucket, "block_public_policy")
+}
+
+new_acl_rejected(bucket, acl) if {
+	new_or_updated(acl)
+	protection_true(bucket, "block_public_acls")
+}
+
 principal_public(principal) if {
 	principal == "*"
 }
@@ -192,6 +215,7 @@ deny contains msg if {
 	count(bucket_blocks(bucket)) > 0
 	block := bucket_blocks(bucket)[_]
 	some setting in block_settings
+	protection_required(bucket, setting)
 	not protection_true(bucket, setting)
 	msg := sprintf("protection gap on %s: %s does not provide effective %s protection at bucket or account level", [bucket.address, block.address, setting])
 }
@@ -211,7 +235,7 @@ deny contains msg if {
 	policy := bucket_policies(bucket)[_]
 	public_policy_statement(policy)[_]
 	not protection_true(bucket, "restrict_public_buckets")
-	not protection_true(bucket, "block_public_policy")
+	not new_policy_rejected(bucket, policy)
 	msg := sprintf("%s is exposed through public bucket policy %s: Principal * is allowed without a restrictive condition and neither block_public_policy nor restrict_public_buckets is enabled", [bucket.address, policy.address])
 }
 
@@ -222,7 +246,7 @@ deny contains msg if {
 	acl := bucket_acls(bucket)[_]
 	acl.change.after.acl in public_acl_values
 	not protection_true(bucket, "ignore_public_acls")
-	not protection_true(bucket, "block_public_acls")
+	not new_acl_rejected(bucket, acl)
 	not acls_disabled_by_ownership(bucket)
 	msg := sprintf("%s is exposed through public ACL %s (%s): neither block_public_acls nor ignore_public_acls is enabled", [bucket.address, acl.address, acl.change.after.acl])
 }
@@ -233,7 +257,7 @@ deny contains msg if {
 	some bucket in buckets
 	bucket.change.after.acl in public_acl_values
 	not protection_true(bucket, "ignore_public_acls")
-	not protection_true(bucket, "block_public_acls")
+	not new_acl_rejected(bucket, bucket)
 	not acls_disabled_by_ownership(bucket)
 	msg := sprintf("%s is exposed through its inline %s ACL: neither block_public_acls nor ignore_public_acls is enabled", [bucket.address, bucket.change.after.acl])
 }
