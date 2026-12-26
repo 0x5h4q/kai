@@ -1,0 +1,18 @@
+{
+  "format_version": "1.2",
+  "resource_changes": [
+    {
+      "address": "aws_sqs_queue.uncovered",
+      "type": "aws_sqs_queue",
+      "name": "uncovered",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "uncovered"
+        },
+        "after_unknown": {}
+      }
+    }
+  ]
+}
