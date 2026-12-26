@@ -151,10 +151,12 @@ conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json
 conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/empty/plan.json
 conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json --data fixtures/coverage/empty-allowed.json -p policies fixtures/coverage/empty/plan.json
 conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/unsupported/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/malformed-resource/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json --data fixtures/coverage/empty-allowed.json -p policies fixtures/coverage/missing-resource-changes/plan.json
 conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/uncovered/plan.json
 ```
 
-The last four commands cover P5's edge cases: empty plan with changes expected (failure), empty plan allowed by config (warning, exit 0, not a verified pass), unsupported format (failure), and a plan with no in-scope resource (warning, exit 0, not a verified pass).
+These commands cover P5's edge cases: empty plan with changes expected (failure), empty plan allowed by config (warning, exit 0, not a verified pass), unsupported format (failure), malformed resource entry (failure), missing `resource_changes` even when empty plans are allowed (failure), and a plan with no in-scope resource (warning, exit 0, not a verified pass).
 
 Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values. P5 alone checks coverage, not whether a policy found a violation. Conftest does not enforce that the full set of namespaces is present: omitting `--namespace kai.meta.coverage_guard` skips the coverage guard entirely, so a coverage gap can pass.
 
@@ -183,9 +185,11 @@ Known gaps in P2:
 P5 (`kai.meta.coverage_guard`) compares an independent inventory, `policies/inventory.json`, with the plan and with each policy's reported `evaluated` set. The inventory declares expected check ids, policy namespaces, packages, resource types, and actions for P1 and P2.
 
 - P1 and P2 derive `evaluated` from the per-resource evaluation functions that actually run their checks, not from their resource selection helpers. If a check function is removed or stops producing an evaluation, the resource is missing from `evaluated` instead of still being counted.
+- Each policy must expose valid sets for `evaluated`, `deny`, `warn`, and `unverifiable`. A missing or malformed output is an `error`, never a zero count. P1 exposes empty `warn` and `unverifiable` sets to satisfy the same contract as P2.
+- Before scope matching, P5 validates the plan shape: the plan must be a JSON object, have a supported `format_version` major version 1, contain a `resource_changes` array, and every entry must have non-empty `address` and `type` strings plus a `change` object with a non-empty `actions` array of non-empty strings. Missing `resource_changes`, non-array `resource_changes`, and malformed entries are errors independently of inventory scope.
 - P5 computes in-scope resources from the inventory and checks for missing evaluated resources (`coverage_gap`), evaluated resources outside inventory scope (`error`), and a missing or invalid `evaluated` output (`error`).
 - Missing, empty, malformed, incomplete, duplicate, unknown, or namespace-mismatched inventory entries fail closed. P5 also has a fixed required package list, so an inventory that drops P1 or P2 is an error, not a pass.
-- An empty plan fails when changes are expected. `data.kai.coverage_config.expect_changes: false` allows an empty plan, but the plan verdict is `not_applicable` with a warning, not a verified pass.
+- An empty plan fails when changes are expected. `data.kai.coverage_config.expect_changes: false` allows an explicitly present, valid empty `resource_changes` array, but the plan verdict is `not_applicable` with a warning, not a verified pass. A missing `resource_changes` field is still an error when empty plans are allowed.
 - An unsupported or missing plan `format_version` major version is an error.
 - Replacements are evaluated in both action orders, `["delete", "create"]` and `["create", "delete"]`.
 
