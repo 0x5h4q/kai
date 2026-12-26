@@ -5,6 +5,10 @@
 tfplan
 *.tfplan
 
+# Real plan JSON can also contain sensitive values; only test fixtures are committed
+plan.json
+!fixtures/**/plan.json
+
 # State files and backups can contain sensitive values
 *.tfstate
 *.tfstate.*

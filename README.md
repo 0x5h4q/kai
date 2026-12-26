@@ -7,8 +7,8 @@
 </p>
 
 <p align="center">
-  <img alt="Status: Phase 0 complete" src="https://img.shields.io/badge/status-phase%200%20complete-brightgreen">
-  <img alt="Policies: 1 of 5" src="https://img.shields.io/badge/policies-1%20of%205-orange">
+  <img alt="Status: Phase 1 in progress" src="https://img.shields.io/badge/status-phase%201%20in%20progress-yellow">
+  <img alt="Policies: 2 of 5" src="https://img.shields.io/badge/policies-2%20of%205-orange">
   <img alt="Terraform: plan only" src="https://img.shields.io/badge/terraform-plan%20only-7B42BC?logo=terraform">
   <img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue">
 </p>
@@ -17,7 +17,7 @@
 
 Kai checks what an infrastructure change will actually do *before* it is deployed, blocks the risky ones, and (soon) signs the verdict so anyone can verify later that what got deployed is exactly what passed.
 
-> **Status: early.** Phase 0 is done. One policy and its test fixtures work today. Everything else below is the plan, built in order. See [Status](#status).
+> **Status: early.** Phase 0 is done. Two policies and their test fixtures work today. Everything else below is the plan, built in order. See [Status](#status).
 
 ---
 
@@ -91,11 +91,12 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 **Works today**
 - [x] Terraform plan to `plan.json`, offline with mock credentials
 - [x] P1: effective S3 exposure across bucket policies, ACLs, ownership controls and public access blocks
-- [x] Good and bad fixtures: bad gives 6 failures, good gives 0
+- [x] P2: fail closed on security-relevant values unknown until apply, with protected and warn modes
+- [x] P1 fixtures: bad gives 6 failures, good gives 0
+- [x] P2 fixtures: bad gives 2 unverifiable failures in protected mode, good gives 0
 - [x] Threat model: [THREAT_MODEL.md](THREAT_MODEL.md)
 
 **Next**
-- [ ] P2: fail closed on values unknown until apply
 - [ ] P5: error when a policy evaluated nothing
 - [ ] Coverage and mutation testing
 - [ ] `kai eval` CLI with structured output
@@ -110,15 +111,53 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 
 You need Terraform (or OpenTofu) and Conftest.
 
-Run the current policy against both fixtures:
+Run both policies together. Passing repeated `--namespace` flags makes Conftest evaluate P1 and P2 in the same command, so an unknown value cannot silently pass by running only one namespace:
 
 ```bash
-# should report 6 failures
-conftest test --namespace kai.s3 fixtures/s3_exposure/bad/plan.json -p policies
-
-# should report 0 failures
-conftest test --namespace kai.s3 fixtures/s3_exposure/good/plan.json -p policies
+# should report 8 failures: 6 from kai.s3 and 2 from kai.unknowns
+conftest test --namespace kai.s3 --namespace kai.unknowns -p policies \
+  fixtures/s3_exposure/good/plan.json \
+  fixtures/s3_exposure/bad/plan.json \
+  fixtures/unknowns/good/plan.json \
+  fixtures/unknowns/bad/plan.json
 ```
+
+Focused runs during development:
+
+```bash
+# P1 only: should report 6 failures on bad, 0 on good
+conftest test --namespace kai.s3 fixtures/s3_exposure/bad/plan.json -p policies
+conftest test --namespace kai.s3 fixtures/s3_exposure/good/plan.json -p policies
+
+# P2 only protected mode: should report 2 unverifiable failures on bad, 0 on good
+conftest test --namespace kai.unknowns fixtures/unknowns/bad/plan.json -p policies
+conftest test --namespace kai.unknowns fixtures/unknowns/good/plan.json -p policies
+
+# P2 optional warn mode: reports warnings, exits 0 unless --fail-on-warn is passed
+conftest test --namespace kai.unknowns --data fixtures/unknowns/warn-mode.json fixtures/unknowns/bad/plan.json -p policies
+```
+
+Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values.
+
+P2 protected mode is the default. If the mode setting is missing or not one of `protected` or `warn`, P2 stays in protected mode. The mode lives in policy data, so the future CLI must include that data in the signed policy bundle digest.
+
+### What P2 checks
+
+P2 only inspects a declared list of security-relevant attribute paths, such as IAM and S3 policy documents, public access block flags, S3 ACLs and versioning status, security group ingress, and encryption flags. A create, update, or replace is reported as unverifiable when `after_unknown` is `true` at, above, or under one of those paths. A missing, null, or malformed `after_unknown` block is also unverifiable, because the plan is hiding whether anything was unknown. Deletes and no-ops are not evaluated.
+
+An empty `after_unknown: {}` only means Terraform declared no unknown values for that resource. It does not prove that a declared attribute exists, is configured, or is safe. Known unsafe values and missing safeguards still need their own checks. P1 handles S3 exposure; other coverage is listed below.
+
+Messages name only the resource address, attribute path, reason, and policy name. They never include plan values, policy documents, or secret contents.
+
+Known gaps in P2:
+
+- P2 does not prove a declared attribute exists or is safe. It only reports values the plan marks unknown. Missing attributes and unsafe known values need separate checks.
+- Resource types and attribute paths outside the declared list can still be unknown and pass P2.
+- Deprecated inline `aws_s3_bucket` fields (`acl`, `versioning`, and similar) are not declared because Terraform marks them unknown even when unset. Use the separate ACL, policy, versioning, and encryption resources. P1 still handles known inline ACLs.
+- Inline `inline_policy` fields on `aws_iam_role`, `aws_iam_user`, and `aws_iam_group` are not declared for the same reason. Use `aws_iam_role_policy`, `aws_iam_user_policy`, or `aws_iam_group_policy`.
+- Only `versioning_configuration.*.status` is declared for bucket versioning. An unknown `mfa_delete` alone is not flagged.
+- A security group with no explicit ingress block can show `ingress` as unknown and will be reported unverifiable in protected mode. That is fail-closed behavior, not a crash.
+- Deleted or replaced security-critical resources are P3's job. P2 does not score change risk.
 
 Regenerate a fixture plan yourself. It runs offline with mock credentials, so nothing gets created anywhere:
 
@@ -130,7 +169,7 @@ terraform show -json tfplan > plan.json
 rm tfplan
 ```
 
-Never run `terraform apply` on the fixtures.
+The same steps work for `fixtures/unknowns/good` and `fixtures/unknowns/bad`. Never run `terraform apply` on the fixtures.
 
 ---
 
