@@ -189,8 +189,8 @@ invalid_policy(policy) if {
 
 # Missing after on a deleted block is expected. If the bucket remains and account
 # protection is incomplete, deleting its block is a protection gap, not a silent pass.
-deny contains msg if {
-	some bucket in buckets
+
+public_access_block_deleted_finding(bucket) := {msg |
 	count(bucket_blocks(bucket)) == 0
 	count(deleted_bucket_blocks(bucket)) > 0
 	not account_fully_protected
@@ -200,8 +200,8 @@ deny contains msg if {
 
 # No matching block means no bucket-level override. A complete account block is
 # accepted as the replacement protection; otherwise the missing block fails closed.
-deny contains msg if {
-	some bucket in buckets
+
+public_access_block_missing_finding(bucket) := {msg |
 	count(bucket_blocks(bucket)) == 0
 	count(deleted_bucket_blocks(bucket)) == 0
 	not account_fully_protected
@@ -210,8 +210,8 @@ deny contains msg if {
 
 # A false, missing, or unknown flag is not treated as protection. Only an explicit
 # true at bucket or account level satisfies the setting; P2 will classify unknowns.
-deny contains msg if {
-	some bucket in buckets
+
+public_access_block_ineffective_finding(bucket) := {msg |
 	count(bucket_blocks(bucket)) > 0
 	block := bucket_blocks(bucket)[_]
 	some setting in block_settings
@@ -220,9 +220,11 @@ deny contains msg if {
 	msg := sprintf("protection gap on %s: %s does not provide effective %s protection at bucket or account level", [bucket.address, block.address, setting])
 }
 
+public_access_block_finding(bucket) := (public_access_block_deleted_finding(bucket) | public_access_block_missing_finding(bucket)) | public_access_block_ineffective_finding(bucket)
+
 # A missing or invalid policy document cannot be proven safe, so it fails closed.
-deny contains msg if {
-	some bucket in buckets
+
+bucket_policy_invalid_finding(bucket) := {msg |
 	policy := bucket_policies(bucket)[_]
 	invalid_policy(policy)
 	msg := sprintf("%s cannot be evaluated safely: %s has a missing or invalid bucket policy document", [bucket.address, policy.address])
@@ -230,8 +232,8 @@ deny contains msg if {
 
 # Principal * with no Condition is public. A new public policy can be rejected by
 # block_public_policy; otherwise restrict_public_buckets must neutralize it.
-deny contains msg if {
-	some bucket in buckets
+
+bucket_policy_public_finding(bucket) := {msg |
 	policy := bucket_policies(bucket)[_]
 	public_policy_statement(policy)[_]
 	not protection_true(bucket, "restrict_public_buckets")
@@ -239,10 +241,12 @@ deny contains msg if {
 	msg := sprintf("%s is exposed through public bucket policy %s: Principal * is allowed without a restrictive condition and neither block_public_policy nor restrict_public_buckets is enabled", [bucket.address, policy.address])
 }
 
+bucket_policy_finding(bucket) := bucket_policy_invalid_finding(bucket) | bucket_policy_public_finding(bucket)
+
 # A canned public ACL is exposure unless ignored or disabled by ownership controls.
 # block_public_acls can reject a new ACL, while ignore_public_acls handles existing ones.
-deny contains msg if {
-	some bucket in buckets
+
+bucket_acl_finding(bucket) := {msg |
 	acl := bucket_acls(bucket)[_]
 	acl.change.after.acl in public_acl_values
 	not protection_true(bucket, "ignore_public_acls")
@@ -253,11 +257,48 @@ deny contains msg if {
 
 # Inline bucket ACLs need the same checks. A missing ACL field produces no exposure
 # claim; unknown values are handled explicitly by P2 rather than guessed here.
-deny contains msg if {
-	some bucket in buckets
+
+inline_acl_finding(bucket) := {msg |
 	bucket.change.after.acl in public_acl_values
 	not protection_true(bucket, "ignore_public_acls")
 	not new_acl_rejected(bucket, bucket)
 	not acls_disabled_by_ownership(bucket)
 	msg := sprintf("%s is exposed through its inline %s ACL: neither block_public_acls nor ignore_public_acls is enabled", [bucket.address, bucket.change.after.acl])
 }
+
+check_public_access_block(bucket) := public_access_block_finding(bucket)
+
+check_bucket_policy(bucket) := bucket_policy_finding(bucket)
+
+check_bucket_acl(bucket) := bucket_acl_finding(bucket)
+
+check_inline_acl(bucket) := inline_acl_finding(bucket)
+
+# Coverage comes from the evaluation result, not from the bucket selection set.
+# If a check function is missing, the bucket is not reported as evaluated.
+bucket_evaluation(bucket) := {
+	"address": bucket.address,
+	"checks": ["public_access_block", "bucket_policy", "bucket_acl", "inline_acl"],
+	"findings": (((check_public_access_block(bucket) | check_bucket_policy(bucket)) | check_bucket_acl(bucket)) | check_inline_acl(bucket)),
+} if {
+	_ := check_public_access_block(bucket)
+	_ := check_bucket_policy(bucket)
+	_ := check_bucket_acl(bucket)
+	_ := check_inline_acl(bucket)
+}
+
+evaluations contains evaluation if {
+	some bucket in buckets
+	evaluation := bucket_evaluation(bucket)
+}
+
+evaluated := {evaluation.address | some evaluation in evaluations}
+
+deny contains msg if {
+	some evaluation in evaluations
+	some msg in evaluation.findings
+}
+
+warn := set()
+
+unverifiable := set()

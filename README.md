@@ -8,7 +8,7 @@
 
 <p align="center">
   <img alt="Status: Phase 1 in progress" src="https://img.shields.io/badge/status-phase%201%20in%20progress-yellow">
-  <img alt="Policies: 2 of 5" src="https://img.shields.io/badge/policies-2%20of%205-orange">
+  <img alt="Policies: 3 of 5" src="https://img.shields.io/badge/policies-3%20of%205-orange">
   <img alt="Terraform: plan only" src="https://img.shields.io/badge/terraform-plan%20only-7B42BC?logo=terraform">
   <img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-blue">
 </p>
@@ -17,7 +17,7 @@
 
 Kai checks what an infrastructure change will actually do *before* it is deployed, blocks the risky ones, and (soon) signs the verdict so anyone can verify later that what got deployed is exactly what passed.
 
-> **Status: early.** Phase 0 is done. Two policies and their test fixtures work today. Everything else below is the plan, built in order. See [Status](#status).
+> **Status: early.** Phase 0 is done. P1, P2, and the P5 coverage guard work today with their test fixtures. Everything else below is the plan, built in order. See [Status](#status).
 
 ---
 
@@ -92,13 +92,14 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 - [x] Terraform plan to `plan.json`, offline with mock credentials
 - [x] P1: effective S3 exposure across bucket policies, ACLs, ownership controls and public access blocks
 - [x] P2: fail closed on security-relevant values unknown until apply, with protected and warn modes
+- [x] P5: coverage guard comparing an independent inventory with actual policy evaluation
 - [x] P1 fixtures: bad gives 6 failures, good gives 0
 - [x] P2 fixtures: bad gives 2 unverifiable failures in protected mode, good gives 0
+- [x] P5 fixtures: synthetic edge cases for empty, unsupported, uncovered, and empty-allowed plans
 - [x] Threat model: [THREAT_MODEL.md](THREAT_MODEL.md)
 
 **Next**
-- [ ] P5: error when a policy evaluated nothing
-- [ ] Coverage and mutation testing
+- [ ] Coverage floor and mutation testing
 - [ ] `kai eval` CLI with structured output
 - [ ] Signing, `kai verify` and the apply gate in GitHub Actions
 - [ ] P3: security regressions in the plan diff
@@ -111,16 +112,23 @@ Kai is not trying to out-count other scanners. Checkov, Trivy and friends have h
 
 You need Terraform (or OpenTofu) and Conftest.
 
-Run both policies together. Passing repeated `--namespace` flags makes Conftest evaluate P1 and P2 in the same command, so an unknown value cannot silently pass by running only one namespace:
+Run all three policies together. Passing repeated `--namespace` flags makes Conftest evaluate P1, P2, and P5 in the same command, so a policy cannot silently pass by running only one namespace. Conftest does not load JSON from the policy directory, so pass the independent inventory with `--data`:
 
 ```bash
 # should report 8 failures: 6 from kai.s3 and 2 from kai.unknowns
-conftest test --namespace kai.s3 --namespace kai.unknowns -p policies \
+conftest test \
+  --namespace kai.s3 \
+  --namespace kai.unknowns \
+  --namespace kai.meta.coverage_guard \
+  --data policies/inventory.json \
+  -p policies \
   fixtures/s3_exposure/good/plan.json \
   fixtures/s3_exposure/bad/plan.json \
   fixtures/unknowns/good/plan.json \
   fixtures/unknowns/bad/plan.json
 ```
+
+P5 does not repeat P1 or P2 findings. It reports only coverage errors and warnings, so the combined bad run still has the same 8 findings.
 
 Focused runs during development:
 
@@ -135,11 +143,24 @@ conftest test --namespace kai.unknowns fixtures/unknowns/good/plan.json -p polic
 
 # P2 optional warn mode: reports warnings, exits 0 unless --fail-on-warn is passed
 conftest test --namespace kai.unknowns --data fixtures/unknowns/warn-mode.json fixtures/unknowns/bad/plan.json -p policies
+
+# P5 only: check coverage on a passing P1 plan
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/s3_exposure/good/plan.json
+
+# P5 synthetic edge fixtures
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/empty/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json --data fixtures/coverage/empty-allowed.json -p policies fixtures/coverage/empty/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/unsupported/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/malformed-resource/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json --data fixtures/coverage/empty-allowed.json -p policies fixtures/coverage/missing-resource-changes/plan.json
+conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json -p policies fixtures/coverage/uncovered/plan.json
 ```
 
-Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values.
+These commands cover P5's edge cases: empty plan with changes expected (failure), empty plan allowed by config (warning, exit 0, not a verified pass), unsupported format (failure), malformed resource entry (failure), missing `resource_changes` even when empty plans are allowed (failure), and a plan with no in-scope resource (warning, exit 0, not a verified pass).
 
-P2 protected mode is the default. If the mode setting is missing or not one of `protected` or `warn`, P2 stays in protected mode. The mode lives in policy data, so the future CLI must include that data in the signed policy bundle digest.
+Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values. P5 alone checks coverage, not whether a policy found a violation. Conftest does not enforce that the full set of namespaces is present: omitting `--namespace kai.meta.coverage_guard` skips the coverage guard entirely, so a coverage gap can pass.
+
+P2 protected mode is the default. If the mode setting is missing or not one of `protected` or `warn`, P2 stays in protected mode. The mode lives in policy data, so the future CLI must include that data in the signed policy bundle digest. The P5 inventory is also policy data and must be in that digest.
 
 ### What P2 checks
 
@@ -158,6 +179,37 @@ Known gaps in P2:
 - Only `versioning_configuration.*.status` is declared for bucket versioning. An unknown `mfa_delete` alone is not flagged.
 - A security group with no explicit ingress block can show `ingress` as unknown and will be reported unverifiable in protected mode. That is fail-closed behavior, not a crash.
 - Deleted or replaced security-critical resources are P3's job. P2 does not score change risk.
+
+### What P5 checks
+
+P5 (`kai.meta.coverage_guard`) compares an independent inventory, `policies/inventory.json`, with the plan and with each policy's reported `evaluated` set. The inventory declares expected check ids, policy namespaces, packages, resource types, and actions for P1 and P2.
+
+- P1 and P2 derive `evaluated` from the per-resource evaluation functions that actually run their checks, not from their resource selection helpers. If a check function is removed or stops producing an evaluation, the resource is missing from `evaluated` instead of still being counted.
+- Each policy must expose valid sets for `evaluated`, `deny`, `warn`, and `unverifiable`. A missing or malformed output is an `error`, never a zero count. P1 exposes empty `warn` and `unverifiable` sets to satisfy the same contract as P2.
+- Before scope matching, P5 validates the plan shape: the plan must be a JSON object, have a supported `format_version` major version 1, contain a `resource_changes` array, and every entry must have non-empty `address` and `type` strings plus a `change` object with a non-empty `actions` array of non-empty strings. Missing `resource_changes`, non-array `resource_changes`, and malformed entries are errors independently of inventory scope.
+- P5 computes in-scope resources from the inventory and checks for missing evaluated resources (`coverage_gap`), evaluated resources outside inventory scope (`error`), and a missing or invalid `evaluated` output (`error`).
+- Missing, empty, malformed, incomplete, duplicate, unknown, or namespace-mismatched inventory entries fail closed. P5 also has a fixed required package list, so an inventory that drops P1 or P2 is an error, not a pass.
+- An empty plan fails when changes are expected. `data.kai.coverage_config.expect_changes: false` allows an explicitly present, valid empty `resource_changes` array, but the plan verdict is `not_applicable` with a warning, not a verified pass. A missing `resource_changes` field is still an error when empty plans are allowed.
+- An unsupported or missing plan `format_version` major version is an error.
+- Replacements are evaluated in both action orders, `["delete", "create"]` and `["create", "delete"]`.
+
+P5 exposes per-check records in `coverage` and a plan-level `summary` with `verdict`, `blocking`, `ci_continue`, counts, and error messages. Read them with `opa eval` (OPA, unlike Conftest, loads `inventory.json` from the `-d policies` directory):
+
+```bash
+opa eval -d policies -i fixtures/s3_exposure/good/plan.json 'data.kai.meta.coverage_guard.summary' --format pretty
+```
+
+Per-check statuses are `pass`, `not_applicable`, `warning`, `unverifiable`, `violation`, `coverage_gap`, and `error`. The plan verdict is `error` for inventory, plan, policy output, or coverage gap errors; `fail` for a policy finding; `unverifiable`; `warning`; `pass`; or `not_applicable`. A warning or unverifiable result is never a verified pass. `blocking` and `ci_continue` are separate from the verdict: protected-mode unverifiable blocks, while warn-mode unverifiable still has verdict `unverifiable` but allows CI to continue. `not_applicable` also allows CI to continue but is only a warning.
+
+Right now `conftest test` exits 1 on P5 errors because Conftest has no exit code 2 for policy failures. The future `kai eval` CLI will map P5 plan errors to exit 2. P5 messages include only check ids, policy namespaces, counts, and resource addresses, never raw plan values.
+
+Known gaps in P5:
+
+- The inventory covers only declared checks. Resource types outside every inventory entry are not checked and produce a `not_applicable` warning.
+- P5 trusts each policy's reported `evaluated` set. It catches accidental partial or broken evaluation, not a policy deliberately written to lie about what it evaluated. Policy review, tests, mutation testing, and bundle signing are still required.
+- The inventory and required package list must be updated together when a new policy is added and must be included in the signed policy bundle digest later.
+- Conftest only runs the namespaces and data files the caller passes. If `--namespace kai.meta.coverage_guard` is omitted, P5 does not run at all and a coverage gap can pass. If P5 runs without `--data policies/inventory.json`, it fails closed. The future `kai eval` CLI must load and enforce the complete required bundle itself, including every required policy namespace, the inventory, and policy configuration data. It must not rely on users remembering flags.
+- Conftest exits 1, not 2, on P5 errors until the CLI exists.
 
 Regenerate a fixture plan yourself. It runs offline with mock credentials, so nothing gets created anywhere:
 
