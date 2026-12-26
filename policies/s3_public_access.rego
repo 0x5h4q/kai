@@ -298,3 +298,7 @@ deny contains msg if {
 	some evaluation in evaluations
 	some msg in evaluation.findings
 }
+
+warn := set()
+
+unverifiable := set()

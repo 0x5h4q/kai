@@ -543,3 +543,122 @@ test_coverage_messages_do_not_include_raw_plan_values if {
 	has_deny("aws_s3_bucket.demo") with input as secret_plan with data.kai.s3.evaluated as set()
 	not has_deny("SUPER_SECRET_BUCKET_VALUE") with input as secret_plan with data.kai.s3.evaluated as set()
 }
+
+plan_with_extra_resource(entry) := object.union(s3_plan, {
+	"resource_changes": array.concat(s3_plan.resource_changes, [entry]),
+})
+
+malformed_resource_entry_is_error(entry) if {
+	plan := plan_with_extra_resource(entry)
+	summary.verdict == "error" with input as plan
+	summary.blocking == true with input as plan
+	summary.ci_continue == false with input as plan
+	summary.pass == 0 with input as plan
+	summary.error == 2 with input as plan
+	summary.error_messages == 1 with input as plan
+	has_deny("malformed resource_change entry") with input as plan
+}
+
+test_appended_empty_resource_entry_is_error if {
+	malformed_resource_entry_is_error({})
+}
+
+test_malformed_resource_entry_fields_are_errors_independently_of_scope if {
+	malformed_resource_entry_is_error({
+		"type": "aws_sqs_queue",
+		"change": {"actions": ["create"]},
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.no_type",
+		"change": {"actions": ["create"]},
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.no_change",
+		"type": "aws_sqs_queue",
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.no_actions",
+		"type": "aws_sqs_queue",
+		"change": {"before": null, "after": {}, "after_unknown": {}},
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.empty_actions",
+		"type": "aws_sqs_queue",
+		"change": {"actions": []},
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.non_string_action",
+		"type": "aws_sqs_queue",
+		"change": {"actions": [123]},
+	})
+	malformed_resource_entry_is_error({
+		"address": "aws_sqs_queue.empty_action",
+		"type": "aws_sqs_queue",
+		"change": {"actions": [""]},
+	})
+}
+
+test_missing_resource_changes_with_empty_allowed_is_error if {
+	plan := {"format_version": "1.2"}
+	summary.verdict == "error" with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.blocking == true with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.ci_continue == false with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.not_applicable == 0 with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.error == 2 with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.error_messages == 1 with input as plan with data.kai.coverage_config.expect_changes as false
+	count(warn) == 0 with input as plan with data.kai.coverage_config.expect_changes as false
+	has_deny("resource_changes is missing or not an array") with input as plan with data.kai.coverage_config.expect_changes as false
+	summary.verdict == "error" with input as plan
+	has_deny("resource_changes is missing or not an array") with input as plan
+}
+
+test_non_array_resource_changes_is_error if {
+	object_container := {"format_version": "1.2", "resource_changes": {}}
+	null_container := {"format_version": "1.2", "resource_changes": null}
+	summary.verdict == "error" with input as object_container
+	has_deny("resource_changes is missing or not an array") with input as object_container
+	summary.verdict == "error" with input as null_container
+	has_deny("resource_changes is missing or not an array") with input as null_container
+}
+
+test_missing_deny_output_is_error_not_zero if {
+	bad_plan := with_bad_block(s3_plan)
+	summary.verdict == "error" with input as bad_plan with data.kai.s3.deny as null
+	summary.blocking == true with input as bad_plan with data.kai.s3.deny as null
+	summary.ci_continue == false with input as bad_plan with data.kai.s3.deny as null
+	summary.error == 1 with input as bad_plan with data.kai.s3.deny as null
+	summary.error_messages == 1 with input as bad_plan with data.kai.s3.deny as null
+	summary.violation == 0 with input as bad_plan with data.kai.s3.deny as null
+	coverage_field("s3.effective_exposure", "status") == "error" with input as bad_plan with data.kai.s3.deny as null
+	has_deny("coverage error on s3.effective_exposure (kai.s3): policy did not report a valid deny set") with input as bad_plan with data.kai.s3.deny as null
+}
+
+test_missing_warn_and_unverifiable_outputs_are_errors if {
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.warn as null
+	summary.error == 1 with input as s3_plan with data.kai.s3.warn as null
+	has_deny("coverage error on s3.effective_exposure (kai.s3): policy did not report a valid warn set") with input as s3_plan with data.kai.s3.warn as null
+	summary.verdict == "error" with input as p2_clean_plan with data.kai.unknowns.unverifiable as null
+	summary.error == 1 with input as p2_clean_plan with data.kai.unknowns.unverifiable as null
+	has_deny("coverage error on unknowns.fail_closed (kai.unknowns): policy did not report a valid unverifiable set") with input as p2_clean_plan with data.kai.unknowns.unverifiable as null
+}
+
+test_malformed_output_types_are_errors if {
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.evaluated as ["aws_s3_bucket.demo"]
+	has_deny("did not report a valid evaluated set") with input as s3_plan with data.kai.s3.evaluated as ["aws_s3_bucket.demo"]
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.deny as "not a set"
+	has_deny("did not report a valid deny set") with input as s3_plan with data.kai.s3.deny as "not a set"
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.deny as ["not a set"]
+	has_deny("did not report a valid deny set") with input as s3_plan with data.kai.s3.deny as ["not a set"]
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.deny as {123}
+	has_deny("did not report a valid deny set") with input as s3_plan with data.kai.s3.deny as {123}
+	summary.verdict == "error" with input as s3_plan with data.kai.s3.warn as {""}
+	has_deny("did not report a valid warn set") with input as s3_plan with data.kai.s3.warn as {""}
+	summary.verdict == "error" with input as p2_clean_plan with data.kai.unknowns.deny as null
+	has_deny("coverage error on unknowns.fail_closed (kai.unknowns): policy did not report a valid deny set") with input as p2_clean_plan with data.kai.unknowns.deny as null
+}
+
+test_malformed_unverifiable_record_is_error if {
+	bad_record := {{"policy": "kai.unknowns"}}
+	summary.verdict == "error" with input as p2_clean_plan with data.kai.unknowns.unverifiable as bad_record
+	has_deny("coverage error on unknowns.fail_closed (kai.unknowns): policy did not report a valid unverifiable set") with input as p2_clean_plan with data.kai.unknowns.unverifiable as bad_record
+}

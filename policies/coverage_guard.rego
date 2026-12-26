@@ -15,33 +15,85 @@ policy_package("s3") := data.kai.s3
 
 policy_package("unknowns") := data.kai.unknowns
 
+required_outputs := {"evaluated", "deny", "warn", "unverifiable"}
+
 package_exists(pkg_name) if {
 	_ := policy_package(pkg_name)
 }
 
+raw_output("s3", "evaluated") := data.kai.s3.evaluated
+
+raw_output("s3", "deny") := data.kai.s3.deny
+
+raw_output("s3", "warn") := data.kai.s3.warn
+
+raw_output("s3", "unverifiable") := data.kai.s3.unverifiable
+
+raw_output("unknowns", "evaluated") := data.kai.unknowns.evaluated
+
+raw_output("unknowns", "deny") := data.kai.unknowns.deny
+
+raw_output("unknowns", "warn") := data.kai.unknowns.warn
+
+raw_output("unknowns", "unverifiable") := data.kai.unknowns.unverifiable
+
+policy_output(pkg_name, output_name) := value if {
+	value := raw_output(pkg_name, output_name)
+} else := null
+
+valid_unverifiable_item(item) if {
+	is_nonempty_string(item)
+}
+
+valid_unverifiable_item(item) if {
+	is_object(item)
+	is_nonempty_string(item.policy)
+	is_nonempty_string(item.address)
+	is_nonempty_string(item.attribute)
+	is_nonempty_string(item.reason)
+}
+
+valid_policy_output(output_name, value) if {
+	output_name in {"evaluated", "deny", "warn"}
+	type_name(value) == "set"
+	every item in value {
+		is_nonempty_string(item)
+	}
+}
+
+valid_policy_output("unverifiable", value) if {
+	type_name(value) == "set"
+	every item in value {
+		valid_unverifiable_item(item)
+	}
+}
+
+policy_output_valid(pkg_name, output_name) if {
+	valid_policy_output(output_name, policy_output(pkg_name, output_name))
+}
+
 policy_evaluated(pkg_name) := evaluated if {
-	pkg := policy_package(pkg_name)
-	evaluated := pkg.evaluated
-	type_name(evaluated) == "set"
+	policy_output_valid(pkg_name, "evaluated")
+	evaluated := policy_output(pkg_name, "evaluated")
 }
 
 evaluated_set(check) := evaluated if {
 	evaluated := policy_evaluated(check.package)
 } else := set()
 
-count_deny(pkg_name) := count(deny) if {
-	pkg := policy_package(pkg_name)
-	deny := pkg.deny
+count_deny(pkg_name) := count(value) if {
+	policy_output_valid(pkg_name, "deny")
+	value := policy_output(pkg_name, "deny")
 } else := 0
 
-count_warn(pkg_name) := count(warn) if {
-	pkg := policy_package(pkg_name)
-	warn := pkg.warn
+count_warn(pkg_name) := count(value) if {
+	policy_output_valid(pkg_name, "warn")
+	value := policy_output(pkg_name, "warn")
 } else := 0
 
-count_unverifiable(pkg_name) := count(unverifiable) if {
-	pkg := policy_package(pkg_name)
-	unverifiable := pkg.unverifiable
+count_unverifiable(pkg_name) := count(value) if {
+	policy_output_valid(pkg_name, "unverifiable")
+	value := policy_output(pkg_name, "unverifiable")
 } else := 0
 
 outputs_total(pkg_name) := (count_deny(pkg_name) + count_warn(pkg_name)) + count_unverifiable(pkg_name)
@@ -176,12 +228,37 @@ inventory_errors contains msg if {
 	msg := sprintf("coverage error: inventory check %s policy namespace does not match package %s", [check.id, check.package])
 }
 
+input_is_object if {
+	is_object(input)
+}
+
+resource_changes_present if {
+	input_is_object
+	is_array(object.get(input, "resource_changes", null))
+}
+
 resource_changes := changes if {
+	input_is_object
 	changes := input.resource_changes
 	is_array(changes)
 } else := []
 
+valid_resource_change(rc) if {
+	is_object(rc)
+	is_nonempty_string(rc.address)
+	is_nonempty_string(rc.type)
+	change := rc.change
+	is_object(change)
+	actions := change.actions
+	is_array(actions)
+	count(actions) > 0
+	every action in actions {
+		is_nonempty_string(action)
+	}
+}
+
 supported_format_version if {
+	input_is_object
 	version := input.format_version
 	is_string(version)
 	parts := split(version, ".")
@@ -194,13 +271,33 @@ expect_changes := value if {
 } else := true
 
 plan_errors contains msg if {
+	not input_is_object
+	msg := "coverage error: plan input is not a JSON object"
+}
+
+plan_errors contains msg if {
+	input_is_object
 	not supported_format_version
 	msg := "coverage error: unsupported or missing plan format_version (expected major version 1)"
 }
 
 plan_errors contains msg if {
-	expect_changes
+	input_is_object
+	not resource_changes_present
+	msg := "coverage error: plan resource_changes is missing or not an array"
+}
+
+plan_errors contains msg if {
+	resource_changes_present
+	some rc in resource_changes
+	not valid_resource_change(rc)
+	msg := "coverage error: plan contains a malformed resource_change entry"
+}
+
+plan_errors contains msg if {
+	resource_changes_present
 	count(resource_changes) == 0
+	expect_changes
 	msg := "coverage error: plan has zero resource_changes but changes were expected"
 }
 
@@ -216,10 +313,11 @@ package_missing_error(check) := {msg |
 	msg := sprintf("coverage error: policy package %s is missing", [check.package])
 }
 
-evaluated_missing_error(check) := {msg |
+output_contract_errors(check) := {msg |
 	package_exists(check.package)
-	not policy_evaluated(check.package)
-	msg := sprintf("coverage error: policy %s did not report a valid evaluated set", [check.policy])
+	some output_name in required_outputs
+	not policy_output_valid(check.package, output_name)
+	msg := sprintf("coverage error on %s (%s): policy did not report a valid %s set", [check.id, check.policy, output_name])
 }
 
 unexpected_evaluated_error(check) := {msg |
@@ -239,7 +337,7 @@ findings_without_scope_error(check) := {msg |
 	msg := sprintf("coverage error on %s (%s): policy reported findings but no in-scope resources", [check.id, check.policy])
 }
 
-check_errors(check) := ((package_missing_error(check) | evaluated_missing_error(check)) | unexpected_evaluated_error(check)) | findings_without_scope_error(check)
+check_errors(check) := ((package_missing_error(check) | output_contract_errors(check)) | unexpected_evaluated_error(check)) | findings_without_scope_error(check)
 
 check_error_messages contains msg if {
 	all_checks_valid
@@ -249,17 +347,24 @@ check_error_messages contains msg if {
 
 errors := (inventory_errors | plan_errors) | check_error_messages
 
+check_status(_) := "error" if {
+	count(plan_errors) > 0
+}
+
 check_status(check) := "error" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) > 0
 }
 
 check_status(check) := "coverage_gap" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	missing := in_scope(check) - evaluated_set(check)
 	count(missing) > 0
 }
 
 check_status(check) := "not_applicable" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	count(in_scope(check)) == 0
 	count(evaluated_set(check)) == 0
@@ -267,6 +372,7 @@ check_status(check) := "not_applicable" if {
 }
 
 check_status(check) := "unverifiable" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	count(in_scope(check)) > 0
 	missing := in_scope(check) - evaluated_set(check)
@@ -275,6 +381,7 @@ check_status(check) := "unverifiable" if {
 }
 
 check_status(check) := "violation" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	count(in_scope(check)) > 0
 	missing := in_scope(check) - evaluated_set(check)
@@ -284,6 +391,7 @@ check_status(check) := "violation" if {
 }
 
 check_status(check) := "warning" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	count(in_scope(check)) > 0
 	missing := in_scope(check) - evaluated_set(check)
@@ -294,6 +402,7 @@ check_status(check) := "warning" if {
 }
 
 check_status(check) := "pass" if {
+	count(plan_errors) == 0
 	count(check_errors(check)) == 0
 	count(in_scope(check)) > 0
 	missing := in_scope(check) - evaluated_set(check)
