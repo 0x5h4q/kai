@@ -1,6 +1,6 @@
 # Kai Threat Model
 
-Kai judges a Terraform or OpenTofu plan before apply and signs the verdict. The security goal is simple: only the exact plan that passed the approved policies should reach apply. This is the target model for v1. The current code has the P1 S3 exposure policy and the P2 unknown-value policy, each with good/bad fixtures; the verification controls below are not implemented yet.
+Kai judges a Terraform or OpenTofu plan before apply and signs the verdict. The security goal is simple: only the exact plan that passed the approved policies should reach apply. This is the target model for v1. The current code has the P1 S3 exposure policy, the P2 unknown-value policy, and the P5 coverage guard, each with fixtures; the verification controls below are not implemented yet.
 
 ## Assets
 
@@ -9,6 +9,7 @@ Kai judges a Terraform or OpenTofu plan before apply and signs the verdict. The 
 | Binary `tfplan` | Tampering: a different change is applied than the one that passed. Information disclosure also matters because plans can contain secrets. |
 | `plan.json` | Tampering: the readable input Kai checks is doctored or does not match the binary plan. |
 | Policy bundle | Tampering or fail-open behavior: rules are swapped, quietly weakened, or made to evaluate nothing. |
+| Policy inventory | Tampering: expected checks are removed or narrowed so a broken policy appears fully covered. This data must be covered by the signed policy bundle digest. |
 | Policy configuration data | Tampering: P2 protected mode is downgraded to warn so unverifiable plans stop blocking. This data must be covered by the signed policy bundle digest. |
 | Verdict and attestation | Spoofing or replay: a pass is forged, or an old pass is reused for another plan. The signed plan hashes prevent reuse. |
 | CI signing identity | Spoofing: a compromised identity signs bad verdicts that look legitimate. |
@@ -27,7 +28,7 @@ Someone with direct cloud admin access who bypasses the pipeline is out of scope
 
 1. **PR to protected `main`:** every PR is untrusted, including policies and workflows. Branch protection, required review, and code owners establish trust. Only protected-main attestations are apply-eligible.
 2. **Plan job to artifact storage:** storage is untrusted after the job ends. The plan job records SHA-256 hashes of both plan forms as outputs. Artifacts are restricted, and `tfplan` is never public.
-3. **Artifacts to evaluate and sign:** downloads are untrusted. The job compares their hashes with the plan-job outputs and regenerates `plan.json` from `tfplan` rather than trusting the uploaded JSON. Policies and policy configuration data come from `main` and receive a fresh bundle digest. Errors and unknowns fail closed, with protected mode as the default. Only this job can sign.
+3. **Artifacts to evaluate and sign:** downloads are untrusted. The job compares their hashes with the plan-job outputs and regenerates `plan.json` from `tfplan` rather than trusting the uploaded JSON. Policies, the P5 inventory, and policy configuration data come from `main` and receive a fresh bundle digest. Errors and unknowns fail closed, with protected mode as the default. Only this job can sign.
 4. **Verify to apply:** the attestation and incoming `tfplan` are untrusted. `kai verify` checks the signature, pins the Kai workflow on `main` and GitHub's OIDC issuer, accepts only the new bundle format, matches the local plan hash to the signed subject, requires a passing verdict, and checks the policy allowlist and freshness. `kai apply` then applies that exact file. Terraform's stale-plan check covers state freshness.
 
 ## Non-goals
@@ -58,7 +59,7 @@ P2 `kai.unknowns` treats a security-relevant value that Terraform only knows aft
 Known P2 limits:
 
 - P2 does not prove a declared attribute exists or is safe. It only reports unknown values. Missing attributes and unsafe known values need separate checks.
-- Undeclared resource types and attribute paths can still be unknown and pass P2. P5's coverage guard is not built yet and would not make undeclared paths known by itself.
+- Undeclared resource types and attribute paths can still be unknown and pass P2. P5 does not make undeclared paths known; it checks that declared checks actually evaluated their inventory scope.
 - Deprecated inline `aws_s3_bucket` fields are not declared because Terraform marks them unknown even when unset. Use the separate ACL, policy, versioning, and encryption resources. P1 still evaluates known inline ACLs.
 - Inline `inline_policy` fields on `aws_iam_role`, `aws_iam_user`, and `aws_iam_group` are not declared for the same reason.
 - Bucket versioning checks only `versioning_configuration.*.status`; an unknown `mfa_delete` alone is not flagged.
@@ -66,9 +67,30 @@ Known P2 limits:
 - P2 mode comes from policy data. Until the CLI signs policy configuration data with the policy bundle, anything that can change the CI data directory can downgrade protected mode to warn.
 - The warning mode is not a way to ignore a known exposure. P1 still reports violations independently of P2 mode.
 
+## Coverage guard and inventory (P5)
+
+P5 `kai.meta.coverage_guard` checks whether each expected policy check actually evaluated the resources it declares. It is a runtime self-check, not a replacement for tests, mutation testing, or policy review.
+
+- `policies/inventory.json` is an independent declaration of expected check ids, policy namespaces, packages, resource types, and actions.
+- P1 and P2 report an `evaluated` set derived from their per-resource evaluation functions, not from their selection helpers.
+- P5 compares plan resources in inventory scope with each policy's `evaluated` set. Missing resources produce a `coverage_gap`. Evaluated resources outside inventory scope, missing or invalid `evaluated` output, findings without in-scope resources, and missing, empty, malformed, incomplete, duplicate, unknown, or namespace-mismatched inventory entries fail closed.
+- P5 keeps a fixed required package list so an inventory that silently drops P1 or P2 fails with an error instead of passing.
+- An empty plan fails when changes are expected. `expect_changes: false` allows an empty plan, but the verdict is `not_applicable` with a warning, not a verified pass. An unsupported or missing plan format major version is an error.
+- Replacements are evaluated in both action orders, `delete/create` and `create/delete`.
+- Per-check statuses are `pass`, `not_applicable`, `warning`, `unverifiable`, `violation`, `coverage_gap`, and `error`. Plan verdict, `blocking`, and `ci_continue` are separate fields. Warning and unverifiable outcomes are never verified passes. Protected-mode unverifiable blocks; warn-mode unverifiable still reports `unverifiable` but allows CI to continue.
+- P5 messages contain only check ids, policy namespaces, counts, and resource addresses. They never contain raw plan values.
+
+Known P5 limits:
+
+- P5 verifies declared checks against the inventory. Resource types outside the inventory are not checked and can produce a `not_applicable` warning.
+- P5 trusts each policy's reported `evaluated` set. It catches accidental broken or partial evaluation, not a policy deliberately written to lie. Policy review, tests, mutation testing, and signed bundle integrity remain required.
+- Inventory completeness is a maintainer responsibility. A new policy must be added to both `inventory.json` and P5's required package list. The inventory must be part of the signed policy bundle digest; until then, anyone who can modify CI policy data can weaken coverage declarations.
+- `conftest test` exits 1 on P5 errors and cannot produce exit 2. The future CLI must map P5 plan errors to exit 2.
+
 ## Current implementation limitations
 
-- P1 now joins buckets with their exposure controls and reports missing or degraded protection, but P5's runtime coverage guard is still planned.
+- P1 joins buckets with their exposure controls and reports missing or degraded protection. P5 checks that P1 and P2 report evaluation for their declared inventory scope.
 - Deleting a public access block is reported by P1 as a protection gap; full diff-aware regression scoring is P3.
 - Values unknown until apply are reported by P2 as unverifiable and block by default; they are not proven safe or dangerous.
+- Coverage floor, mutation testing, and CI integration are still planned. Conftest exits 1, not 2, on policy failures.
 - The verification controls (CLI, signing, `kai verify`, apply gate) are not implemented yet.
