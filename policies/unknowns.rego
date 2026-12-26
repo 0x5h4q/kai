@@ -106,6 +106,8 @@ paths_overlap(unknown_path, declared_path) if {
 
 # Any true value in after_unknown overlapping a declared path makes that
 # attribute unverifiable. The path itself is safe to report; values never are.
+# An empty after_unknown only means no unknowns were declared. Presence and
+# safety of known values are separate checks owned by other policies.
 unknown_attributes(rc) := {label |
 	some declared_path in relevant_attributes[rc.type]
 	not missing_metadata(rc)

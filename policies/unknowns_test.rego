@@ -48,8 +48,24 @@ test_known_security_attribute_passes if {
 	count(warn) == 0 with input as p
 }
 
-test_empty_after_unknown_passes if {
+test_empty_after_unknown_has_no_unverifiable if {
 	rc := resource("aws_s3_bucket_policy", ["create"], {})
+	p := plan(rc)
+	count(unverifiable) == 0 with input as p
+	count(deny) == 0 with input as p
+}
+
+test_empty_after_unknown_does_not_prove_attribute_presence if {
+	rc := {
+		"address": "aws_iam_role_policy.empty_metadata",
+		"type": "aws_iam_role_policy",
+		"change": {
+			"actions": ["create"],
+			"before": null,
+			"after": {"name": "demo"},
+			"after_unknown": {},
+		},
+	}
 	p := plan(rc)
 	count(unverifiable) == 0 with input as p
 	count(deny) == 0 with input as p
