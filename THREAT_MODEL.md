@@ -50,12 +50,14 @@ P2 `kai.unknowns` treats a security-relevant value that Terraform only knows aft
 - P2 checks only a declared list of security-relevant attribute paths, including IAM and S3 policy documents, S3 ACLs, public access block flags, bucket versioning status, security group ingress, and encryption flags.
 - Create, update, and replace changes are evaluated. Deletes and no-ops are skipped because they do not produce a planned after-state to check.
 - `after_unknown` true at, above, or below a declared path marks that path unverifiable. A missing, null, malformed, or otherwise non-object `after_unknown` block marks every declared path for that resource unverifiable.
+- An empty `after_unknown` object only means Terraform declared no unknown values for that resource. It does not prove a declared attribute exists, is configured, or is safe. Known unsafe values and missing safeguards still need their own checks.
 - Protected mode is the default and emits blocking failures. Warn mode emits warnings and does not block. Missing or invalid mode configuration falls back to protected.
 - Structured unverifiable records and policy messages contain only the policy name, resource address, attribute path, reason code, and mode. They never interpolate raw plan values, policy document contents, or secrets.
 - When the CLI and attestation exist, the attestation must carry only digests, verdicts, policy bundle digests, coverage, safe metadata, and these safe messages. It must not carry raw plan contents or secret values.
 
 Known P2 limits:
 
+- P2 does not prove a declared attribute exists or is safe. It only reports unknown values. Missing attributes and unsafe known values need separate checks.
 - Undeclared resource types and attribute paths can still be unknown and pass P2. P5's coverage guard is not built yet and would not make undeclared paths known by itself.
 - Deprecated inline `aws_s3_bucket` fields are not declared because Terraform marks them unknown even when unset. Use the separate ACL, policy, versioning, and encryption resources. P1 still evaluates known inline ACLs.
 - Inline `inline_policy` fields on `aws_iam_role`, `aws_iam_user`, and `aws_iam_group` are not declared for the same reason.
