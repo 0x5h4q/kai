@@ -28,7 +28,7 @@ Someone with direct cloud admin access who bypasses the pipeline is out of scope
 
 1. **PR to protected `main`:** every PR is untrusted, including policies and workflows. Branch protection, required review, and code owners establish trust. Only protected-main attestations are apply-eligible.
 2. **Plan job to artifact storage:** storage is untrusted after the job ends. The plan job records SHA-256 hashes of both plan forms as outputs. Artifacts are restricted, and `tfplan` is never public.
-3. **Artifacts to evaluate and sign:** downloads are untrusted. The job compares their hashes with the plan-job outputs and regenerates `plan.json` from `tfplan` rather than trusting the uploaded JSON. Policies, the P5 inventory, and policy configuration data come from `main` and receive a fresh bundle digest. Errors and unknowns fail closed, with protected mode as the default. Only this job can sign.
+3. **Artifacts to evaluate and sign:** downloads are untrusted. The job compares their hashes with the plan-job outputs and regenerates `plan.json` from `tfplan` rather than trusting the uploaded JSON. Policies, the P5 inventory, and policy configuration data come from `main` and receive a fresh bundle digest. The evaluation entrypoint must enforce the complete required bundle rather than a caller-selected subset of namespaces or data files. Errors and unknowns fail closed, with protected mode as the default. Only this job can sign.
 4. **Verify to apply:** the attestation and incoming `tfplan` are untrusted. `kai verify` checks the signature, pins the Kai workflow on `main` and GitHub's OIDC issuer, accepts only the new bundle format, matches the local plan hash to the signed subject, requires a passing verdict, and checks the policy allowlist and freshness. `kai apply` then applies that exact file. Terraform's stale-plan check covers state freshness.
 
 ## Non-goals
@@ -85,6 +85,7 @@ Known P5 limits:
 - P5 verifies declared checks against the inventory. Resource types outside the inventory are not checked and can produce a `not_applicable` warning.
 - P5 trusts each policy's reported `evaluated` set. It catches accidental broken or partial evaluation, not a policy deliberately written to lie. Policy review, tests, mutation testing, and signed bundle integrity remain required.
 - Inventory completeness is a maintainer responsibility. A new policy must be added to both `inventory.json` and P5's required package list. The inventory must be part of the signed policy bundle digest; until then, anyone who can modify CI policy data can weaken coverage declarations.
+- `conftest test` runs only the namespaces and data files the caller supplies. Omitting `--namespace kai.meta.coverage_guard` bypasses P5 completely, so a coverage gap can pass. Omitting the inventory data fails closed only when P5 actually runs. The future `kai eval` CLI must load and enforce the complete required bundle, including every required policy namespace, the inventory, and policy configuration data. It must fail closed when any required part is absent and must not trust the caller to remember flags.
 - `conftest test` exits 1 on P5 errors and cannot produce exit 2. The future CLI must map P5 plan errors to exit 2.
 
 ## Current implementation limitations

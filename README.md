@@ -156,7 +156,7 @@ conftest test --namespace kai.meta.coverage_guard --data policies/inventory.json
 
 The last four commands cover P5's edge cases: empty plan with changes expected (failure), empty plan allowed by config (warning, exit 0, not a verified pass), unsupported format (failure), and a plan with no in-scope resource (warning, exit 0, not a verified pass).
 
-Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values. P5 alone checks coverage, not whether a policy found a violation.
+Do not use a single focused namespace as the full gate. For example, P1 alone passes the P2 bad plan because that plan has no bucket resources, while the combined command catches the two unverifiable values. P5 alone checks coverage, not whether a policy found a violation. Conftest does not enforce that the full set of namespaces is present: omitting `--namespace kai.meta.coverage_guard` skips the coverage guard entirely, so a coverage gap can pass.
 
 P2 protected mode is the default. If the mode setting is missing or not one of `protected` or `warn`, P2 stays in protected mode. The mode lives in policy data, so the future CLI must include that data in the signed policy bundle digest. The P5 inventory is also policy data and must be in that digest.
 
@@ -204,6 +204,7 @@ Known gaps in P5:
 - The inventory covers only declared checks. Resource types outside every inventory entry are not checked and produce a `not_applicable` warning.
 - P5 trusts each policy's reported `evaluated` set. It catches accidental partial or broken evaluation, not a policy deliberately written to lie about what it evaluated. Policy review, tests, mutation testing, and bundle signing are still required.
 - The inventory and required package list must be updated together when a new policy is added and must be included in the signed policy bundle digest later.
+- Conftest only runs the namespaces and data files the caller passes. If `--namespace kai.meta.coverage_guard` is omitted, P5 does not run at all and a coverage gap can pass. If P5 runs without `--data policies/inventory.json`, it fails closed. The future `kai eval` CLI must load and enforce the complete required bundle itself, including every required policy namespace, the inventory, and policy configuration data. It must not rely on users remembering flags.
 - Conftest exits 1, not 2, on P5 errors until the CLI exists.
 
 Regenerate a fixture plan yourself. It runs offline with mock credentials, so nothing gets created anywhere:
