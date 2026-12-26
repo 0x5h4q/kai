@@ -48,7 +48,7 @@ mode := m if {
 
 # A delete has no after-state. A no-op changes nothing. Replacements still
 # contain create, so they are evaluated against their planned after-state.
-evaluated(rc) if {
+eligible(rc) if {
 	some action in rc.change.actions
 	action in {"create", "update"}
 	some _ in relevant_attributes[rc.type]
@@ -117,9 +117,7 @@ unknown_attributes(rc) := {label |
 	label := path_label(declared_path)
 }
 
-unverifiable contains entry if {
-	some rc in input.resource_changes
-	evaluated(rc)
+missing_metadata_entries(rc) := {entry |
 	missing_metadata(rc)
 	some declared_path in relevant_attributes[rc.type]
 	entry := {
@@ -130,9 +128,7 @@ unverifiable contains entry if {
 	}
 }
 
-unverifiable contains entry if {
-	some rc in input.resource_changes
-	evaluated(rc)
+unknown_attribute_entries(rc) := {entry |
 	attr := unknown_attributes(rc)[_]
 	entry := {
 		"policy": "kai.unknowns",
@@ -140,6 +136,29 @@ unverifiable contains entry if {
 		"attribute": attr,
 		"reason": "unknown_until_apply",
 	}
+}
+
+# Coverage comes from the evaluation result, not from the selection helper.
+# If either check function is missing, the resource is not reported as evaluated.
+resource_evaluation(rc) := {
+	"address": rc.address,
+	"unverifiable": (missing_metadata_entries(rc) | unknown_attribute_entries(rc)),
+} if {
+	eligible(rc)
+	_ := missing_metadata_entries(rc)
+	_ := unknown_attribute_entries(rc)
+}
+
+evaluations contains evaluation if {
+	some rc in input.resource_changes
+	evaluation := resource_evaluation(rc)
+}
+
+evaluated := {evaluation.address | some evaluation in evaluations}
+
+unverifiable contains entry if {
+	some evaluation in evaluations
+	some entry in evaluation.unverifiable
 }
 
 reason_text := {

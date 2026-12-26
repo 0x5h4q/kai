@@ -117,12 +117,27 @@ test_replace_with_delete_create_is_unverifiable if {
 	rc := resource("aws_iam_role_policy", ["delete", "create"], {"policy": true})
 	p := plan(rc)
 	count(deny) == 1 with input as p
+	evaluated == {"aws_iam_role_policy.demo"} with input as p
 }
 
 test_replace_with_create_delete_is_unverifiable if {
 	rc := resource("aws_iam_role_policy", ["create", "delete"], {"policy": true})
 	p := plan(rc)
 	count(deny) == 1 with input as p
+	evaluated == {"aws_iam_role_policy.demo"} with input as p
+}
+
+test_evaluated_reports_only_eligible_resources if {
+	created := plan(resource("aws_iam_role_policy", ["create"], {"id": true}))
+	evaluated == {"aws_iam_role_policy.demo"} with input as created
+	deleted := plan(resource("aws_iam_role_policy", ["delete"], {}))
+	evaluated == set() with input as deleted
+	noop := plan(resource("aws_iam_role_policy", ["no-op"], {}))
+	evaluated == set() with input as noop
+	outside := plan(resource("aws_s3_bucket_website_configuration", ["create"], {}))
+	evaluated == set() with input as outside
+	missing_metadata := plan(without_after_unknown(resource("aws_iam_role_policy", ["create"], {})))
+	evaluated == {"aws_iam_role_policy.demo"} with input as missing_metadata
 }
 
 test_resource_type_outside_declared_list_is_ignored if {

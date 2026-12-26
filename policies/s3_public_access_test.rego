@@ -302,3 +302,70 @@ test_resource_order_does_not_change_decisions if {
 	}
 	count(deny) == 4 with input as plan
 }
+
+test_evaluated_includes_evaluated_buckets_only if {
+	evaluated == {"aws_s3_bucket.demo"} with input as good_plan
+	deleted_bucket := object.union(bucket, {"change": {
+		"actions": ["delete"],
+		"before": {"bucket": "demo"},
+		"after": null,
+	}})
+	plan := {
+		"resource_changes": [deleted_bucket],
+		"configuration": {"root_module": {"resources": [bucket_config]}},
+	}
+	evaluated == set() with input as plan
+}
+
+test_replaced_bucket_is_evaluated_in_both_action_orders if {
+	delete_create := object.union(good_plan, {
+		"resource_changes": [
+			object.union(bucket, {"change": {
+				"actions": ["delete", "create"],
+				"before": {"bucket": "demo"},
+				"after": {"bucket": "demo"},
+				"after_unknown": {"id": true},
+			}}),
+			block,
+		],
+	})
+	create_delete := object.union(good_plan, {
+		"resource_changes": [
+			object.union(bucket, {"change": {
+				"actions": ["create", "delete"],
+				"before": {"bucket": "demo"},
+				"after": {"bucket": "demo"},
+				"after_unknown": {"id": true},
+			}}),
+			block,
+		],
+	})
+	evaluated == {"aws_s3_bucket.demo"} with input as delete_create
+	evaluated == {"aws_s3_bucket.demo"} with input as create_delete
+	count(deny) == 0 with input as delete_create
+	count(deny) == 0 with input as create_delete
+	bad_delete_create := with_block_flags(delete_create, all_false)
+	bad_create_delete := with_block_flags(create_delete, all_false)
+	count(deny) == 4 with input as bad_delete_create
+	count(deny) == 4 with input as bad_create_delete
+}
+
+test_replaced_public_policy_is_evaluated_in_both_action_orders if {
+	flags := object.union(all_true, {"restrict_public_buckets": false})
+	base_delete_create := json.patch(with_public_policy(with_block_flags(good_plan, flags)), [{
+		"op": "replace",
+		"path": "/resource_changes/2/change/actions",
+		"value": ["delete", "create"],
+	}])
+	base_create_delete := json.patch(with_public_policy(with_block_flags(good_plan, flags)), [{
+		"op": "replace",
+		"path": "/resource_changes/2/change/actions",
+		"value": ["create", "delete"],
+	}])
+	not has_finding("exposed through public bucket policy") with input as base_delete_create
+	not has_finding("exposed through public bucket policy") with input as base_create_delete
+	open_delete_create := with_block_flags(base_delete_create, all_false)
+	open_create_delete := with_block_flags(base_create_delete, all_false)
+	has_finding("exposed through public bucket policy") with input as open_delete_create
+	has_finding("exposed through public bucket policy") with input as open_create_delete
+}
