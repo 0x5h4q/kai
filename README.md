@@ -45,11 +45,11 @@ Kai is built around those two gaps.
 | CI signing identity | the inspector's official seal |
 | `kai verify` | the site manager checking the certificate matches the blueprint before anyone builds |
 
-A normal scanner is an inspector who says "looks fine!" and walks off. Kai is an inspector who stamps a certificate tied to *that exact blueprint*. Nobody can swap the blueprint afterwards, forge the stamp, or reuse an old certificate for a new building.
+A normal scanner is an inspector who says "looks fine!" and walks off. Kai's intended design adds a signed certificate tied to *that exact blueprint*. The planned verification step is meant to detect a swapped plan, invalid signature or receipt that does not apply to the current change.
 
 ---
 
-## How it works
+## How it is designed to work
 
 ![Kai architecture: plan-time policy gate with verifiable verdicts](docs/kai-architecture.png)
 
@@ -77,10 +77,10 @@ Today only the checking step exists, as Conftest plus a Rego policy. The rest is
 ## What makes it different
 
 - **It reads the plan, not just the code.** The plan is what will actually happen, after variables and modules are resolved.
-- **It looks at what changes.** Turning encryption off or deleting a protected bucket is a risk on its own, even if the end state looks fine.
+- **It is designed to look at what changes.** Turning encryption off or deleting a protected bucket is a risk on its own, even if the end state looks fine. P3 will address security regressions.
 - **It refuses to pass what it can't see.** If a value is "known after apply", Kai marks it unverifiable instead of quietly passing it. Undefined is not false. (Learned that one the hard way ಠ_ಠ)
 - **It checks itself.** If a policy should have checked something and checked nothing, that is an error, not a pass.
-- **Anyone can verify its verdicts.** Signed with Sigstore (keyless, through GitHub OIDC) and bound to the exact plan and the exact policies that ran.
+- **Verifiable verdicts are planned.** The intended Sigstore-based receipt binds a verdict to the exact plan and policy bundle. Signing and verification are not implemented yet.
 
 Kai is not trying to out-count other scanners. Checkov, Trivy and friends have hundreds of rules. Kai is meant to run alongside them and add the part they don't: proof.
 
@@ -235,7 +235,10 @@ Short version: Kai guards the path from pull request to apply. It does not watch
 
 ## Why I'm building this
 
-I'm an offensive security person learning the DevSecOps side, and I wanted a project that forced me to think properly about trust. I'm writing up the whole journey: [Part 1: I Built a Gate That Blocks Bad Infra Before It Ships](https://0x5h4q.github.io/cloud%20security/devsecops/policy-as-code-gate/).
+I'm an offensive security person learning the DevSecOps side, and I wanted a project that forced me to think properly about trust. I'm writing up the whole journey:
+
+- [I Built a Gate That Blocks Bad Infra Before It Ships](https://0x5h4q.github.io/cloud%20security/devsecops/policy-as-code-gate/)
+- [The Pass That Checked Nothing](https://0x5h4q.github.io/cloud%20security/devsecops/the-pass-that-checked-nothing/)
 
 ---
 
